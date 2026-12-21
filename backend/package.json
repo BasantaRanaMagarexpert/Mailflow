@@ -1,0 +1,41 @@
+{
+  "name": "mailflow-backend",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "MailFlow API: authentication, RBAC, admin APIs and the replaceable mail-provider layer.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "test": "node --test",
+    "test:db": "node --test tests/integration/api.integration.js",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev",
+    "prisma:deploy": "prisma migrate deploy",
+    "db:seed": "node prisma/seed.js",
+    "db:studio": "prisma studio",
+    "doctor": "node scripts/doctor.js",
+    "admin:reset": "node scripts/doctor.js --fix"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "^6.19.3",
+    "@prisma/client": "^6.0.0",
+    "argon2": "^0.43.0",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^5.1.0",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "multer": "^2.5.0",
+    "pg": "^8.23.1",
+    "sanitize-html": "^2.19.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "prisma": "^6.0.0"
+  }
+}

@@ -1,0 +1,342 @@
+// MailFlow database schema (PostgreSQL).
+//
+// Design notes
+// - The mail server stays the source of truth for live message content.
+//   EmailMessage stores only metadata and sync identifiers needed by the UI.
+// - Roles and permissions live in the database and are the only source of
+//   authorization truth. The frontend never decides who can do what.
+
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING_DELETION
+}
+
+enum MailboxStatus {
+  PROVISIONING
+  ACTIVE
+  SUSPENDED
+  FAILED
+}
+
+enum DeliveryStatus {
+  NONE // not an outgoing message
+  DELIVERED // every recipient received it
+  PENDING // waiting for a mail server (external recipients)
+  FAILED // at least one recipient could not be reached
+}
+
+enum MailFolder {
+  INBOX
+  SENT
+  DRAFTS
+  SPAM
+  TRASH
+  ARCHIVE
+}
+
+// ---------------------------------------------------------------------
+// Identity, roles and permissions
+// ---------------------------------------------------------------------
+
+model User {
+  id                  String     @id @default(uuid()) @db.Uuid
+  email               String     @unique // full identity, always lowercase @MAIL_DOMAIN
+  username            String     @unique // local part of the email
+  displayName         String
+  passwordHash        String
+  status              UserStatus @default(ACTIVE)
+  lastLoginAt         DateTime?
+  deletionScheduledAt DateTime?
+  signature           String? // plain-text signature added to new messages
+  notificationsSeenAt DateTime?
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  createdById  String? @db.Uuid
+  createdBy    User?   @relation("UserCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdUsers User[]  @relation("UserCreatedBy")
+
+  userRoles     UserRole[]            @relation("RoleOwner")
+  rolesAssigned UserRole[]            @relation("RoleAssigner")
+  sessions      Session[]
+  emailAccount  EmailAccount?
+  labels        EmailLabel[]
+  auditAsActor  AuditLog[]            @relation("AuditActor")
+  auditAsTarget AuditLog[]            @relation("AuditTarget")
+  configUpdates ServerConfiguration[]
+
+  @@index([status])
+  @@index([createdAt])
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique // SUPER_ADMIN | ADMIN | SUPPORT | USER
+  description String
+  rank        Int // higher outranks lower; used for "can manage" decisions
+  isSystem    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  userRoles       UserRole[]
+  rolePermissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String @id @default(uuid()) @db.Uuid
+  code        String @unique // e.g. users.create, roles.assign.SUPPORT
+  category    String
+  description String
+
+  rolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String @db.Uuid
+  permissionId String @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId       String   @db.Uuid
+  roleId       String   @db.Uuid
+  assignedAt   DateTime @default(now())
+  assignedById String?  @db.Uuid
+
+  user       User  @relation("RoleOwner", fields: [userId], references: [id], onDelete: Cascade)
+  role       Role  @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  assignedBy User? @relation("RoleAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model Session {
+  id         String   @id @default(uuid()) @db.Uuid
+  tokenHash  String   @unique // HMAC of the cookie token; the raw token is never stored
+  userId     String   @db.Uuid
+  rememberMe Boolean  @default(false)
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+  expiresAt  DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+// ---------------------------------------------------------------------
+// Mail accounts, mailboxes and message metadata
+// ---------------------------------------------------------------------
+
+// The MailFlow address that belongs to a user.
+model EmailAccount {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @db.Uuid
+  address   String   @unique
+  createdAt DateTime @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mailbox Mailbox?
+
+  @@map("email_accounts")
+}
+
+// The storage and sync container behind an account.
+model Mailbox {
+  id             String        @id @default(uuid()) @db.Uuid
+  emailAccountId String        @unique @db.Uuid
+  status         MailboxStatus @default(PROVISIONING)
+  provider       String // "demo" or "self-hosted"
+  providerRef    String? // identifier returned by the provider on provisioning
+  retentionDays  Int?
+  lastSyncAt     DateTime?
+  syncState      Json? // IMAP UIDVALIDITY / last UID per folder (Phase 6)
+  initializedAt  DateTime? // set once default labels and the welcome message exist
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  emailAccount EmailAccount      @relation(fields: [emailAccountId], references: [id], onDelete: Cascade)
+  storageQuota StorageQuota?
+  messages     EmailMessage[]
+  attachments  EmailAttachment[]
+
+  @@map("mailboxes")
+}
+
+model StorageQuota {
+  id         String   @id @default(uuid()) @db.Uuid
+  mailboxId  String   @unique @db.Uuid
+  quotaBytes BigInt
+  usedBytes  BigInt   @default(0)
+  updatedAt  DateTime @updatedAt
+
+  mailbox Mailbox @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+
+  @@map("storage_quotas")
+}
+
+model EmailMessage {
+  id                String         @id @default(uuid()) @db.Uuid
+  mailboxId         String         @db.Uuid
+  folder            MailFolder
+  providerMessageId String // IMAP UID, or a demo id; unique per mailbox + folder
+  messageIdHeader   String? // RFC 5322 Message-ID, used to de-duplicate
+  subject           String         @default("")
+  fromName          String?
+  fromAddress       String
+  toAddresses       String[]
+  ccAddresses       String[]
+  bccAddresses      String[] // only ever kept on the sender's own copy
+  recipientsText    String         @default("") // lowercase "to cc" text used for searching
+  snippet           String         @default("")
+  sentAt            DateTime?
+  receivedAt        DateTime       @default(now())
+  isRead            Boolean        @default(false)
+  isStarred         Boolean        @default(false)
+  hasAttachments    Boolean        @default(false)
+  sizeBytes         Int            @default(0)
+  isSimulated       Boolean        @default(false) // unused, kept for migration compatibility
+  deliveryStatus    DeliveryStatus @default(NONE)
+  deliveryDetail    Json? // per-recipient results for sent messages
+  senderVerified    Boolean        @default(false) // sender authenticated by MailFlow itself
+  previousFolder    MailFolder? // where to restore from Trash or Spam
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  mailbox     Mailbox             @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  body        EmailMessageBody?
+  attachments EmailAttachment[]
+  labels      EmailMessageLabel[]
+
+  @@unique([mailboxId, folder, providerMessageId])
+  @@index([mailboxId, folder, receivedAt(sort: Desc)])
+  @@index([mailboxId, isStarred])
+  @@index([mailboxId, isRead])
+  @@index([fromAddress])
+  @@map("email_messages")
+}
+
+// Message content stored by the built-in (local) provider. When a mail server is
+// connected, content stays on the server and is fetched on demand instead.
+model EmailMessageBody {
+  messageId String  @id @db.Uuid
+  html      String?
+  text      String?
+
+  message EmailMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@map("email_message_bodies")
+}
+
+model EmailAttachment {
+  id             String   @id @default(uuid()) @db.Uuid
+  mailboxId      String?  @db.Uuid
+  messageId      String?  @db.Uuid // null while an upload waits to be attached to a message
+  filename       String
+  contentType    String
+  sizeBytes      Int
+  storageKey     String? // file location for locally stored attachments
+  providerPartId String? // IMAP body part id used to stream the download
+  isSimulated    Boolean  @default(false) // unused, kept for migration compatibility
+  createdAt      DateTime @default(now())
+
+  mailbox Mailbox?      @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  message EmailMessage? @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+  @@index([mailboxId, messageId])
+  @@map("email_attachments")
+}
+
+model EmailLabel {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  name      String
+  color     String   @default("#1a3a70")
+  createdAt DateTime @default(now())
+
+  user     User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages EmailMessageLabel[]
+
+  @@unique([userId, name])
+  @@map("email_labels")
+}
+
+model EmailMessageLabel {
+  messageId String @db.Uuid
+  labelId   String @db.Uuid
+
+  message EmailMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  label   EmailLabel   @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, labelId])
+  @@index([labelId])
+  @@map("email_message_labels")
+}
+
+// ---------------------------------------------------------------------
+// Operations
+// ---------------------------------------------------------------------
+
+model AuditLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  actorId      String?  @db.Uuid
+  targetUserId String?  @db.Uuid
+  action       String // e.g. auth.login, user.create
+  resourceType String?
+  resourceId   String?
+  reason       String? // required for private-content access (Phase 4)
+  metadata     Json?
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+
+  actor      User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  targetUser User? @relation("AuditTarget", fields: [targetUserId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([targetUserId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}
+
+model ServerConfiguration {
+  id          String   @id @default(uuid()) @db.Uuid
+  key         String   @unique
+  value       Json // secret values must be stored encrypted (Phase 6)
+  isSecret    Boolean  @default(false)
+  updatedById String?  @db.Uuid
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("server_configurations")
+}
