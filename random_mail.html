@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Random Mail Generator</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:Arial,sans-serif}
+body{background:#f1f3f8;color:#222}
+header{background:#242b45;color:white;padding:22px 35px;display:flex;justify-content:space-between;align-items:center}
+header h2{font-size:23px}
+.container{display:flex;min-height:calc(100vh - 70px)}
+.sidebar{width:230px;background:white;padding:25px 15px}
+.sidebar button{width:100%;padding:13px;margin-bottom:10px;border:0;background:#f1f3f8;text-align:left;border-radius:8px;cursor:pointer;font-size:15px}
+.sidebar button:hover{background:#dce4ff}
+.main{flex:1;padding:30px}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:25px;gap:15px}
+.search{padding:12px;width:260px;border:1px solid #ddd;border-radius:8px}
+.generate{background:#536dfe;color:white;padding:12px 20px;border:0;border-radius:8px;cursor:pointer}
+.generate:hover{background:#354ee0}
+.email-list{background:white;border-radius:12px;overflow:hidden}
+.email{display:flex;align-items:center;padding:18px;border-bottom:1px solid #eee;cursor:pointer;gap:15px}
+.email:hover{background:#f5f7ff}
+.avatar{background:#536dfe;color:white;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-weight:bold;flex-shrink:0}
+.details{flex:1;min-width:0}
+.details h4{margin-bottom:5px}
+.details p{color:#777;font-size:13px}
+.date{font-size:12px;color:#888}
+#viewer{display:none;background:white;padding:25px;border-radius:12px;margin-top:20px}
+#viewer h2{margin:20px 0 15px}
+#viewer p{margin:12px 0;line-height:1.6}
+.back{padding:9px 15px;border:0;background:#e9edff;border-radius:6px;cursor:pointer}
+@media(max-width:700px){.sidebar{display:none}.main{padding:15px}.top{flex-direction:column;align-items:stretch}.search{width:100%}.date{display:none}}
+</style>
+</head>
+<body>
+<header><h2>📩 RandomMail</h2><span>My Inbox</span></header>
+<div class="container">
+<aside class="sidebar">
+<button onclick="showInbox()">📥 Inbox</button>
+<button onclick="generateEmail()">✨ New Random Email</button>
+<button onclick="clearEmails()">🗑️ Clear Inbox</button>
+</aside>
+<main class="main">
+<div class="top">
+<h2>Inbox</h2>
+<input class="search" type="text" id="search" placeholder="Search emails..." oninput="displayEmails()">
+<button class="generate" onclick="generateEmail()">+ Generate Email</button>
+</div>
+<div class="email-list" id="emailList"></div>
+<div id="viewer">
+<button class="back" onclick="showInbox()">← Back</button>
+<h2 id="subject"></h2>
+<p id="sender"></p><hr>
+<p id="message"></p>
+</div>
+</main>
+</div>
+<script>
+const names=["John Smith","Sarah Wilson","David Brown","Emma Johnson","Michael Lee","Sophia Taylor","James Anderson","Olivia Martin"];
+const subjects=["Welcome to our platform!","Your weekly update","Meeting reminder","Congratulations!","Important information","Project discussion","Your order confirmation","Hello! How are you?"];
+const messages=[
+"Hello! I hope you are having a wonderful day. We wanted to share some exciting news with you.",
+"Thank you for being part of our community. We appreciate your support and look forward to connecting with you.",
+"This is a friendly reminder about our upcoming meeting. Please make sure you are available.",
+"Congratulations! You have successfully completed another milestone. Keep up the great work!",
+"We have some important updates to share. Please check the latest information when you have time.",
+"I wanted to get in touch regarding our latest project. Let me know what you think.",
+"Your request has been successfully received. Thank you for choosing our service."
+];
+let emails=[];
+function randomItem(array){return array[Math.floor(Math.random()*array.length)]}
+function generateEmail(){
+ const name=randomItem(names);
+ const email=name.toLowerCase().replace(" ",".")+Math.floor(Math.random()*100)+"@example.com";
+ emails.unshift({name,email,subject:randomItem(subjects),message:randomItem(messages),date:new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})});
+ displayEmails();showInbox();
+}
+function displayEmails(){
+ const list=document.getElementById("emailList");
+ const search=document.getElementById("search").value.toLowerCase();
+ list.innerHTML="";
+ const filtered=emails.filter(e=>e.name.toLowerCase().includes(search)||e.subject.toLowerCase().includes(search));
+ if(!filtered.length){list.innerHTML="<p style='padding:25px;color:#888'>No emails found. Generate a new email!</p>";return}
+ filtered.forEach(email=>{
+  const div=document.createElement("div");div.className="email";
+  const avatar=document.createElement("div");avatar.className="avatar";avatar.textContent=email.name[0];
+  const details=document.createElement("div");details.className="details";
+  const name=document.createElement("h4");name.textContent=email.name;
+  const subject=document.createElement("p");subject.textContent=email.subject;
+  details.append(name,subject);
+  const date=document.createElement("span");date.className="date";date.textContent=email.date;
+  div.append(avatar,details,date);div.onclick=()=>openEmail(email);list.appendChild(div);
+ });
+}
+function openEmail(email){
+ document.getElementById("emailList").style.display="none";
+ document.getElementById("viewer").style.display="block";
+ document.getElementById("subject").textContent=email.subject;
+ document.getElementById("sender").textContent="From: "+email.name+" ("+email.email+")";
+ document.getElementById("message").textContent=email.message;
+}
+function showInbox(){
+ document.getElementById("viewer").style.display="none";
+ document.getElementById("emailList").style.display="block";
+}
+function clearEmails(){emails=[];displayEmails();showInbox()}
+for(let i=0;i<5;i++)generateEmail();
+</script>
+</body>
+</html>
